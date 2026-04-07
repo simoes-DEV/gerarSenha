@@ -45,6 +45,7 @@ const clipboardEl = document.getElementById('clipboard');
 const generatePdfEl = document.getElementById('generate-pdf');
 const enterpriseNameEl = document.getElementById('enterpriseName');
 const categoryEl = document.getElementById('category');
+const additionalInfoEl = document.getElementById('additionalInfo');
 const enterpriseLogoEl = document.getElementById('enterpriseLogo');
 const batchCountEl = document.getElementById('batchCount');
 const generateBatchEl = document.getElementById('generate-batch');
@@ -55,14 +56,10 @@ const authErrorEl = document.getElementById('auth-error');
 const loginFormEl = document.getElementById('login-form');
 
 function generatePassword(lower, upper, number, symbol, length) {
-  let generatedPassword = '';
-  const typesCount = lower + upper + number + symbol;
-  const typesArr = [{ lower }, { upper }, { number }, { symbol }].filter((item) => Object.values(item)[0]);
   let guaranteedChars = [];
   let availableChars = '';
   const allSymbols = '!@#$%^&*(){}[]=<>/,';
 
-  if (typesCount === 0) {
   if (lower) {
     guaranteedChars.push(getRandomLower());
     availableChars += 'abcdefghijklmnopqrstuvwxyz';
@@ -84,11 +81,6 @@ function generatePassword(lower, upper, number, symbol, length) {
     return '';
   }
 
-  for (let i = 0; i < length; i += typesCount) {
-    typesArr.forEach((type) => {
-      const funcName = Object.keys(type)[0];
-      generatedPassword += randomFunc[funcName]();
-    });
   const remainingLength = Math.max(0, length - guaranteedChars.length);
   const randomChars = Array.from({ length: remainingLength }, () => availableChars[Math.floor(Math.random() * availableChars.length)]);
 
@@ -100,7 +92,6 @@ function generatePassword(lower, upper, number, symbol, length) {
     [passwordArray[i], passwordArray[j]] = [passwordArray[j], passwordArray[i]];
   }
 
-  return generatedPassword.slice(0, length);
   return passwordArray.join('').slice(0, length);
 }
 
@@ -117,7 +108,6 @@ function getRandomNumber() {
 }
 
 function getRandomSymbol() {
-  const symbols = '!@#$%^&*(){}[]=<>/,';
   const symbols = '!@#$%^&*(){}[]=<>/,'; // This string is the source of truth for symbols
   return symbols[Math.floor(Math.random() * symbols.length)];
 }
@@ -230,30 +220,17 @@ async function logoutUser() {
   }
 }
 
-async function savePaswordToFirestore(password, length, hasUpper, hasLower, hasNumber, hasSymbol, enterpriseName, category) {
+async function savePaswordToFirestore(password, length, hasUpper, hasLower, hasNumber, hasSymbol, enterpriseName, category, additionalInfo) {
   const user = auth.currentUser;
-  console.log('savePaswordToFirestore start', {
-    userId: user ? user.uid : null,
-    email: user ? user.email : null,
-    password,
-    length,
-    hasUpper,
-    hasLower,
-    hasNumber,
-    hasSymbol,
-    enterpriseName,
-    category
-  });
   if (!user) {
     alert('Você precisa estar logado para salvar o histórico');
     return false;
   }
 
   try {
-    const passwordsRef = collection(db, 'passwords');
-    const docRef = await addDoc(passwordsRef, {
-      uid: user.uid,
-      email: user.email,
+    // CORREÇÃO: Salva na subcoleção 'passwords' dentro do documento do usuário
+    const userPasswordsRef = collection(db, 'users', user.uid, 'passwords');
+    const docRef = await addDoc(userPasswordsRef, {
       password,
       length,
       uppercase: hasUpper,
@@ -261,7 +238,8 @@ async function savePaswordToFirestore(password, length, hasUpper, hasLower, hasN
       numbers: hasNumber,
       symbols: hasSymbol,
       enterpriseName: enterpriseName || 'Sem empresa',
-      category: category || 'Sem categoria',
+      category: category || 'Geral',
+      additionalInfo: additionalInfo || '',
       createdAt: serverTimestamp(),
       timestamp: new Date().toLocaleString('pt-BR')
     });
@@ -279,20 +257,15 @@ async function loadPasswordHistory() {
   if (!user) return [];
 
   try {
+    // CORREÇÃO: Carrega da subcoleção do usuário e ordena pela data
     const passwordsQuery = query(
-      collection(db, 'passwords'),
-      where('uid', '==', user.uid),
+      collection(db, 'users', user.uid, 'passwords'),
+      orderBy('createdAt', 'desc'),
       limit(50)
     );
     const snapshot = await getDocs(passwordsQuery);
     const passwords = [];
     snapshot.forEach((docSnap) => passwords.push({ id: docSnap.id, ...docSnap.data() }));
-    console.log('Histórico carregado:', passwords.length, passwords);
-    passwords.sort((a, b) => {
-      const aTime = a.createdAt?.seconds || 0;
-      const bTime = b.createdAt?.seconds || 0;
-      return bTime - aTime;
-    });
     return passwords;
   } catch (error) {
     console.error('Erro ao carregar histórico:', error);
@@ -312,14 +285,14 @@ async function displayPasswordHistory() {
     }
 
     let html = '<table style="width: 100%; font-size: 12px; border-collapse: collapse;">';
-    html += '<tr style="border-bottom: 1px solid #555;"><th style="text-align: left; padding: 5px;">Senha</th><th style="text-align: left; padding: 5px;">Categoria</th><th style="text-align: left; padding: 5px;">Empresa</th><th style="text-align: left; padding: 5px;">Data</th><th style="text-align: left; padding: 5px;">Config</th></tr>';
+    html += '<tr style="border-bottom: 1px solid #555;"><th style="text-align: left; padding: 5px;">Senha</th><th style="text-align: left; padding: 5px;">Categoria</th><th style="text-align: left; padding: 5px;">Info Adicional</th><th style="text-align: left; padding: 5px;">Data</th><th style="text-align: left; padding: 5px;">Config</th></tr>';
 
     passwords.forEach((pwd) => {
       const config = `U:${pwd.uppercase ? 'S' : 'N'} L:${pwd.lowercase ? 'S' : 'N'} N:${pwd.numbers ? 'S' : 'N'} S:${pwd.symbols ? 'S' : 'N'}`;
       html += `<tr style="border-bottom: 1px solid #333;">
                 <td style="padding: 5px; font-family: monospace; word-break: break-all;">${pwd.password}</td>
-                <td style="padding: 5px;">${pwd.category || 'Sem categoria'}</td>
-                <td style="padding: 5px;">${pwd.enterpriseName}</td>
+                <td style="padding: 5px;">${pwd.category || 'Geral'}</td>
+                <td style="padding: 5px;">${pwd.additionalInfo || ''}</td>
                 <td style="padding: 5px; white-space: nowrap;">${pwd.timestamp}</td>
                 <td style="padding: 5px; font-size: 10px;">${config}</td>
               </tr>`;
@@ -446,6 +419,7 @@ generateBatchEl.addEventListener('click', async () => {
   const hasSymbol = symbolsEl.checked;
   const enterpriseName = enterpriseNameEl ? enterpriseNameEl.value || '' : '';
   const category = categoryEl ? categoryEl.value || '' : '';
+  const additionalInfo = additionalInfoEl ? additionalInfoEl.value || '' : '';
 
   const passwords = [];
   let anySaved = false;
@@ -453,7 +427,7 @@ generateBatchEl.addEventListener('click', async () => {
   for (let i = 0; i < n; i++) {
     const pwd = generatePassword(hasLower, hasUpper, hasNumber, hasSymbol, length);
     passwords.push(pwd);
-    const saved = await savePaswordToFirestore(pwd, length, hasUpper, hasLower, hasNumber, hasSymbol, enterpriseName, category);
+    const saved = await savePaswordToFirestore(pwd, length, hasUpper, hasLower, hasNumber, hasSymbol, enterpriseName, category, additionalInfo);
     if (saved) anySaved = true;
   }
 
@@ -480,7 +454,8 @@ generateEl.addEventListener('click', async () => {
 
   const enterpriseName = enterpriseNameEl ? enterpriseNameEl.value || '' : '';
   const category = categoryEl ? categoryEl.value || '' : '';
-  const saved = await savePaswordToFirestore(pwd, length, hasUpper, hasLower, hasNumber, hasSymbol, enterpriseName, category);
+  const additionalInfo = additionalInfoEl ? additionalInfoEl.value || '' : '';
+  const saved = await savePaswordToFirestore(pwd, length, hasUpper, hasLower, hasNumber, hasSymbol, enterpriseName, category, additionalInfo);
   if (saved) {
     displayPasswordHistory();
   }
